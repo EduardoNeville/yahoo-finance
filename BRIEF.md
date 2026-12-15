@@ -1,181 +1,64 @@
-# Yahoo Finance (`yahoo-finance`) — reverse-engineering brief
+# yahoo-finance — hosted server brief
 
-Generated 2026-12-14 from `~/projects/openoid/data/catalog.json` and
-`data/harvest/details.jsonl`. Everything below was measured from this host; re-verify before trusting it.
+Brief v1, 2026-12-15. Hosted service `yahoo-finance` (compose project `openoid-gateway`) on phalanx, registered at `https://gateway.openoid.eduardoneville.com` as provider `yahoo-finance`.
 
-## What the paid listing sells
+## Identity
+- canonical provider id: `yahoo-finance` (gateway registry); this repo's `PROVIDER.id` is `yahoo-finance-free` and stays unchanged — the gateway maps `yahoo-finance-free` → `yahoo-finance`
+- directory: `~/projects/openoid-servers/yahoo-finance` (GitHub `EduardoNeville/yahoo-finance`)
+- display name: Yahoo Finance
+- replaces: the paid `yahoo-finance` catalog listing (6 endpoints, $0.05/call, x402 on eip155:8453 / eip155:143)
+- category: equities
 
-Live quotes, OHLCV history, company profiles and market news from Yahoo Finance.
+## Agent metadata
+- keywords: stock quote, ticker, yahoo finance, historical stock prices, stock price history, closing price, company profile, stock news, market news, ticker search, symbol lookup, ohlcv, equity quote, market cap, dividend adjusted close
+- aliases: yahoo, yahoo finance free, stock quotes, share price, ticker symbol search, stock history, market snapshot
+- not_for: intraday 1m–1h bars (rejected as `not_supported`; only 1d/1wk/1mo); streaming or extended-hours quotes; key executives (upstream ships `companyOfficers: []`); closing prices older than ~5 years or non-US listings; bulk batch quote APIs (one page per symbol, max 10); raw HTML
 
-- catalog: **6 endpoints**, `access: x402`, billed x402 on eip155:8453, eip155:143
-- price range: 0.05 – 0.05 USD per call
-- the marketplace documents it at `https://parse.bot/marketplace/yahoofinance-com-api` — a generated scraper page, not an API
+## Endpoints
+6 endpoints, canonical ids `<provider slug>--<operation>` (e.g. `yahoo_finance--get_quote`). Table generated from `handler.mjs` rows; these are the canonical ids the gateway returns in `discover`/`inspect`. Raw repo ids differ (`yahoo-finance-free--get-quote`, hyphenated operation) and are accepted by the gateway as aliases; `POST /v1/run` on this server itself expects the raw repo id because the gateway forwards `repo_id`.
 
-## The origin
-
-- base URLs: `https://query1.finance.yahoo.com`, `https://finance.yahoo.com`
-- wall: rate limited — 429 without a cookie/crumb
-
-| url | measured 2026-12-14 | note |
+| canonical id | name | description (from handler.mjs) |
 |---|---|---|
-| `https://query1.finance.yahoo.com/v8/finance/chart/AAPL` | 429 text/html 19B | "Too Many Requests" — needs bcookie + crumb, or pacing |
-| `https://finance.yahoo.com/robots.txt` | 200 text/plain ATS | 56 disallows, /api/* and private paths |
+| `yahoo_finance--get_closing_price` | Get closing price | Return the official daily closing price for one ticker on one calendar date, with open/high/low/volume and dividend/split-adjusted close; non-trading days return is_trading_day=false with null prices. |
+| `yahoo_finance--get_company_profile` | Get company profile | Company business summary, sector, industry, key statistics and financial metrics as structured modules. |
+| `yahoo_finance--get_historical_data` | Get historical prices | OHLCV history for one ticker over a configurable range and interval. |
+| `yahoo_finance--get_quote` | Get quote | Real-time quote snapshot for one or more comma-separated tickers: price, change, volume, market cap and market status. |
+| `yahoo_finance--get_stock_news` | Get market news | Latest news articles for a ticker with headline, publisher, link, publish time and related tickers. |
+| `yahoo_finance--search_tickers` | Search tickers | Search tickers and companies by name or keyword, returning symbol, name, exchange, quote type, industry and region. |
 
-## What the workspace already verified
+## Runtime contract
+- `PORT` env (container sets `8080`; server default `8080`), `HOST` env (container sets `0.0.0.0`; server default `0.0.0.0`)
+- `GET /health` → `{"ok":true,"provider":"yahoo-finance-free","endpoints":6}`
+- `GET /openapi.json` → OpenAPI 3.1.0 document with `/health` and `/v1/run` (a `oneOf` request schema per endpoint) plus `x-endpoints` rows; no `components.schemas`
+- `POST /v1/run` `{"endpoint":"<repo id>","input":{…}}` → `{"ok":true,"endpoint","data"}` or `{"ok":false,"error":{"code","message"}}`
+- HTTP status map: `400` `invalid_input` | `invalid_request`, `404` `unknown_endpoint` | `not_found`, `405` `method_not_allowed` (non-POST `/v1/run`), `422` `not_supported`, `429` `rate_limited`, `502` `fetch_failure` | `upstream_forbidden` | `upstream_error` | `upstream_invalid`, `500` `internal_error`
+- body limit 64 KiB (65,536 bytes); upstream timeout 20 s default (45 s quote/profile pages, 30 s history, 25 s news); follows up to 5 redirects
+- cache: in-process `fetchText` cache, 30 s default keyed by `method URL` (5 min for closing-price `/info`), unbounded `Map`
+- one upstream request per handler call, except batch quotes (one page per symbol, cap 10) and closing price (a second, 5-minute-cached `/info` call on trading days); no retries
 
-- verdict: **keyless** — Live quotes, OHLCV history, company profiles, market news, ticker search
+## Upstream
+- `https://finance.yahoo.com` — `/quote/<SYM>/` (embedded `quoteSummary` JSON in `<script type="application/json">` blobs), `/quote/<SYM>/history/?period1=…&interval=…` (embedded chart payload), `/quote/<SYM>/news/` (server-rendered story stream)
+- `https://stockanalysis.com` — `/api/symbol/s/<sym>/history?range=10Y&period=Daily` (+ `/info` for exchange/currency), `/api/search?q=<query>`
+- User-Agent: `OpenoidBot/0.1 (free Yahoo Finance stand-in; +https://openoid.eduardoneville.com)`; uses `node:http`/`node:https` with a 1 MiB header cap because Yahoo response headers exceed undici's 16 KiB limit; response cap 4 MB default (8 MB for quote/history pages)
+- robots: `query1/query2.finance.yahoo.com` are `Disallow: /` and never called (`/v8/finance/chart`, `/v7/quote`); CNBC's batch quote service is also `Disallow: /` and not called; `finance.yahoo.com/quote/<SYM>/` and `/history/` are allowed; `stockanalysis.com` allows `/api/`
+- quirks: quote pages are ~1.2 MB and slow (45 s timeout); quotes are public page snapshots, not streaming; batch quotes cost one page per symbol (cap 10); closing price covers US `s/` symbols only and ~1255 daily rows (5 years), older dates return `not_supported`; non-trading days return `is_trading_day: false` with null prices, and today's close returns `not_supported` until published; news timestamps are derived from relative ages ("47m ago"); `summaryProfile.companyOfficers` is empty upstream; no proxies, CAPTCHA solving or retries
 
-- `keyless` Yahoo Finance Chart API — https://query1.finance.yahoo.com/v8/finance/chart/AAPL (200, 35605B) Works with browser User-Agent; v7/quote returns 401 but v8/chart works; supports interval=1m,1h,1d, range=1d,5d,1mo,1y,max
-- `keyless` Yahoo Finance Search — https://query1.finance.yahoo.com/v1/finance/search?q=apple (200, 35605B) Ticker search works with browser UA
+## Secrets
+None. Keyless; no env vars beyond `PORT`/`HOST`.
 
-## The specification you must reproduce
+## Hosting
+- compose service `yahoo-finance` in `~/projects/openoid-gateway/deploy/docker-compose.yml` (project `openoid-gateway`), internal port `8080`, command `node /srv/servers/yahoo-finance/server.mjs`
+- image `ghcr.io/eduardoneville/openoid-servers:${OPENOID_GW_TAG:-latest}` (Node 24 slim, no deps); `mem_limit: 192m`, `cpus: 0.5`, `restart: unless-stopped`, `no-new-privileges`, `cap_drop: [ALL]`
+- image healthcheck: `GET http://127.0.0.1:8080/health` every 15 s; backend address `http://yahoo-finance:8080` in `deploy/servers.json` on the private `openoid-gw-net`
+- gateway route `https://gateway.openoid.eduardoneville.com` as provider `yahoo-finance`, keyless
+- deploy: parent bumps this submodule and regenerates `registry/registry.json` via `scripts/build-registry.mjs`; CI builds the shared image and recreates the stack
 
-### `yahoo-finance--~get_closing_price`
-- **get_closing_price** — `GET /get_closing_price`
-- price: $0.0500 (fixed), category `equities`, tags `finance`
-- Return the official daily closing price for a single ticker on one specific calendar date, interpreted in the listing exchange's local timezone (returned as exchange_timezone). One request per call. Alongside close the record carries adj_close (dividend/split-adjusted close), open, high, low, volume, currency, and exchange. If the date is not a trading day for that symbol (weekend, exchange holiday, or before the instrument's first trade), the call still succeeds with is_trading_day=false and every price field null; callers must treat null as 'no session', not zero. A malformed date, a future date, or an empty symbol is rejected as invalid input, and an unknown or delisted symbol returns a not-found input error.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "date": {
-    "description": "Calendar date in ISO form YYYY-MM-DD, interpreted in the exchange's local timezone. Must not be in the future.",
-    "type": "string"
-   },
-   "symbol": {
-    "description": "Stock ticker symbol (e.g., AAPL).",
-    "type": "string"
-   }
-  },
-  "required": [
-   "date",
-   "symbol"
-  ]
- }
-}
-```
-### `yahoo-finance--~get_company_profile`
-- **Get company profile** — `GET /get_company_profile`
-- price: $0.0500 (fixed), category `equities`, tags `finance`
-- Obtain a detailed company profile including business summary, key executives, sector, industry, and financial metrics such as revenue, profit margins, and analyst recommendations. Returns structured modules: assetProfile, summaryDetail, defaultKeyStatistics, and financialData.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "symbol": {
-    "description": "Stock ticker symbol (e.g., AAPL).",
-    "type": "string"
-   }
-  },
-  "required": [
-   "symbol"
-  ]
- }
-}
-```
-### `yahoo-finance--~get_historical_data`
-- **Get historical prices** — `GET /get_historical_data`
-- price: $0.0500 (fixed), category `equities`, tags `finance`
-- Extract historical OHLCV price data for a single ticker over a configurable date range and interval. Returns timestamped records suitable for charting and technical analysis. Intraday intervals (1m-90m) require shorter ranges (1d-5d); daily and above work with any range.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "symbol": {
-    "description": "Stock ticker symbol (e.g., AAPL).",
-    "type": "string"
-   },
-   "range": {
-    "description": "Date range for historical data.",
-    "type": "string"
-   },
-   "interval": {
-    "description": "Data interval granularity.",
-    "type": "string"
-   }
-  },
-  "required": [
-   "symbol"
-  ]
- }
-}
-```
-### `yahoo-finance--~get_quote`
-- **Get quote** — `GET /get_quote`
-- price: $0.0500 (fixed), category `equities`, tags `finance`
-- Retrieve real-time stock quotes including current price, bid/ask, volume, market cap, and market status for one or more tickers. Supports batch lookups via comma-separated symbols. Each quote carries the full market snapshot visible on the Yahoo Finance quote page.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "symbols": {
-    "description": "Comma-separated list of stock ticker symbols (e.g., AAPL,MSFT,TSLA).",
-    "type": "string"
-   }
-  },
-  "required": [
-   "symbols"
-  ]
- }
-}
-```
-### `yahoo-finance--~get_stock_news`
-- **Get market news** — `GET /get_stock_news`
-- price: $0.0500 (fixed), category `equities`, tags `finance`
-- Gather the latest financial news articles related to a specified stock ticker. Returns headlines, publishers, links, publish timestamps, and related tickers for each article.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "symbol": {
-    "description": "Stock ticker symbol (e.g., AAPL).",
-    "type": "string"
-   },
-   "count": {
-    "description": "Number of news items to retrieve.",
-    "type": "integer"
-   }
-  },
-  "required": [
-   "symbol"
-  ]
- }
-}
-```
-### `yahoo-finance--~search_tickers`
-- **Search tickers** — `GET /search_tickers`
-- price: $0.0500 (fixed), category `equities`, tags `finance`
-- Search for stock tickers and companies by name or keyword. Returns matching equities, ETFs, and other instruments across global exchanges with symbol, name, exchange, quote type, sector, and industry.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "query": {
-    "description": "Search query string (e.g., Apple, Tesla, MSFT).",
-    "type": "string"
-   }
-  },
-  "required": [
-   "query"
-  ]
- }
-}
-```
+## Verification
+- `node test/smoke.mjs` (live, 6 handler groups) → `255 ok`, exits 0
+- contract check: `GET /health` reports `provider: "yahoo-finance-free"`, `endpoints: 6`; `GET /openapi.json` has `paths["/v1/run"].post` and 6 `x-endpoints` rows; `POST /v1/run` with `{"endpoint":"yahoo-finance-free--get-quote","input":{"symbols":"AAPL"}}` returns `ok: true` and numeric `data.quotes[0].price`
+- both must pass before the gateway registers the provider
+
+## Pointers
+- `UPSTREAM.md` — reverse-engineering brief for the paid listing (historical: origin probes, ODP input specs)
+- `README.md` — what it replaces, how to run it, measured gaps vs the paid listing
+- `AGENTS.md` — rules for editing this repo

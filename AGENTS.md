@@ -10,6 +10,7 @@ project. Facts live in `BRIEF.md` (hosting contract, canonical ids, runtime),
 
 ```sh
 node --check handler.mjs server.mjs endpoints/_lib.mjs endpoints/*.mjs
+node test/contract.mjs                       # offline; exits 0, prints "contract ok"
 node test/smoke.mjs                          # live upstream; exits 0, prints "N ok"
 PORT=18081 HOST=127.0.0.1 node server.mjs    # local contract check
 ```
@@ -45,5 +46,5 @@ Contract check: `GET /health` reports `provider: "yahoo-finance-free"`,
 
 ## Done
 
-`node --check` passes, `node test/smoke.mjs` exits 0, the contract check passes,
-and the change is one clean commit on `master`.
+`node --check` passes, `node test/contract.mjs` exits 0, `node test/smoke.mjs`
+exits 0, the contract check passes, and the change is one clean commit on `master`.

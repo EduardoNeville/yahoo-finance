@@ -5,7 +5,7 @@
 // query1.finance.yahoo.com, whose robots.txt is Disallow: /, and CNBC's batch
 // quote service is Disallow: / too. A batch therefore costs one small page per
 // symbol (capped at 10, 30 s cache), which is the price of staying inside robots.
-import { ToolError, fetchText, quoteSummary, raw, round, assertSymbol } from './_lib.mjs';
+import { ToolError, fetchText, quoteSummary, raw, round, assertSymbol, callDeadline, CALL_BUDGET_MS } from './_lib.mjs';
 
 export const input = {
   type: 'object',
@@ -66,15 +66,21 @@ function toQuote(modules) {
 
 export async function handler(input) {
   const symbols = parseSymbols(input?.symbols);
+  const deadline = callDeadline();
   const quotes = [];
   let firstError = null;
 
   for (const symbol of symbols) {
+    if (Date.now() >= deadline) {
+      firstError ??= new ToolError('fetch_failure', `call budget of ${CALL_BUDGET_MS} ms exhausted`);
+      break;
+    }
     try {
       const doc = await fetchText(quoteUrl(symbol), {
         accept: 'text/html,application/xhtml+xml',
-        timeoutMs: 45_000,
+        timeoutMs: CALL_BUDGET_MS,
         maxBytes: 8_000_000,
+        deadline,
       });
       const quote = toQuote(quoteSummary(doc.text)?.modules);
       if (quote) quotes.push(quote);
@@ -82,6 +88,10 @@ export async function handler(input) {
     } catch (err) {
       // A rate limit must stop the batch, not be skipped symbol by symbol.
       if (err instanceof ToolError && err.code === 'rate_limited') throw err;
+      if (err instanceof ToolError && err.code === 'fetch_failure' && Date.now() >= deadline) {
+        firstError ??= err;
+        break;
+      }
       if (err instanceof ToolError && err.code === 'not_found') {
         firstError ??= new ToolError('not_found', `no quote found for ${symbol}`);
       } else {

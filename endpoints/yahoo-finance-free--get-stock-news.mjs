@@ -4,7 +4,7 @@
 // related_tickers, type. Yahoo only prints relative ages ("47m ago") on the card,
 // so published_at is derived from that label; day-or-older labels are minute-accurate
 // at best. shortcut: relative-only timestamps, upgrade if a page exposes real pubDates.
-import { ToolError, bad, fetchText, htmlToText, assertSymbol } from './_lib.mjs';
+import { ToolError, bad, fetchText, htmlToText, assertSymbol, callDeadline, CALL_BUDGET_MS } from './_lib.mjs';
 
 export const input = {
   type: 'object',
@@ -16,11 +16,11 @@ export const input = {
   required: ['symbol'],
 };
 
-const clampCount = (v) => {
-  if (v == null) return 10;
-  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : v;
-  if (typeof n !== 'number' || !Number.isInteger(n)) throw bad('count must be an integer');
-  return Math.min(50, Math.max(1, n));
+const parseCount = (v) => {
+  if (v === undefined) return 10;
+  if (typeof v !== 'number' || !Number.isInteger(v)) throw bad('count must be an integer');
+  if (v < 1 || v > 50) throw bad('count must be between 1 and 50');
+  return v;
 };
 
 // "40m ago" / "2h ago" / "3d ago" / "just now" -> ISO. Unparseable -> null.
@@ -69,11 +69,13 @@ function parseItem(chunk) {
 
 export async function handler(input) {
   const symbol = assertSymbol(input?.symbol);
-  const count = clampCount(input?.count);
+  const count = parseCount(input?.count);
+  const deadline = callDeadline();
 
   const doc = await fetchText(`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/news/`, {
     accept: 'text/html,application/xhtml+xml',
-    timeoutMs: 25_000,
+    timeoutMs: CALL_BUDGET_MS,
+    deadline,
   });
   const html = doc.text;
 

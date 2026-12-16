@@ -3,7 +3,7 @@
 // Source: stockanalysis.com's own site search. Nasdaq's autocomplete API was the
 // first choice but is unreachable from our hosts (request sent, no response).
 // Its robots.txt allows /api/ for `*`; one request per call.
-import { bad, getJson } from './_lib.mjs';
+import { bad, getJson, callDeadline } from './_lib.mjs';
 
 // Exchange codes this source prefixes onto non-US ids (`TSX-APLE`, `s: "tsx/APLE"`).
 // Listed so that a stray dash in an id is not mistaken for an exchange.
@@ -53,7 +53,8 @@ export async function handler(input) {
   const query = input.query.trim();
   if (!query) throw bad('query is required');
 
-  const doc = await getJson(`https://stockanalysis.com/api/search?q=${encodeURIComponent(query)}`);
+  const deadline = callDeadline();
+  const doc = await getJson(`https://stockanalysis.com/api/search?q=${encodeURIComponent(query)}`, { deadline });
   const rows = Array.isArray(doc?.data) ? doc.data : [];
   const results = rows.map(toResult).filter(Boolean);
   return { query, count: results.length, results };

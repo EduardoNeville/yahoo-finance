@@ -1,6 +1,6 @@
 // Historical OHLCV, read from the chart payload Yahoo embeds in the (robots-allowed)
 // /quote/<SYM>/history/ page. The walled query1 chart API itself is never called.
-import { ToolError, bad, fetchText, jsonScripts, assertSymbol, ymd } from './_lib.mjs';
+import { ToolError, bad, fetchText, jsonScripts, assertSymbol, ymd, callDeadline, CALL_BUDGET_MS } from './_lib.mjs';
 
 const RANGES = ['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', '5y', '10y', 'ytd', 'max'];
 const INTERVALS = ['1m', '2m', '5m', '15m', '30m', '60m', '90m', '1h', '1d', '5d', '1wk', '1mo', '3mo'];
@@ -56,8 +56,10 @@ export const input = {
 export async function handler(raw) {
   const args = raw && typeof raw === 'object' ? raw : {};
   const symbol = assertSymbol(args.symbol);
-  const range = args.range == null || args.range === '' ? '1mo' : String(args.range);
-  const interval = args.interval == null || args.interval === '' ? '1d' : String(args.interval);
+  if (args.range !== undefined && typeof args.range !== 'string') throw bad('range must be a string');
+  if (args.interval !== undefined && typeof args.interval !== 'string') throw bad('interval must be a string');
+  const range = args.range === undefined ? '1mo' : args.range;
+  const interval = args.interval === undefined ? '1d' : args.interval;
   if (!RANGES.includes(range)) throw bad(`range must be one of ${RANGES.join(', ')}`);
   if (!INTERVALS.includes(interval)) throw bad(`interval must be one of ${INTERVALS.join(', ')}`);
 
@@ -75,7 +77,13 @@ export async function handler(raw) {
     + `?period1=${startSec}&period2=${Math.floor(now / 1000) + 86400}`
     + `&interval=${frequency}&frequency=${frequency}&filter=history`;
 
-  const page = await fetchText(url, { accept: 'text/html', timeoutMs: 30_000, maxBytes: 8_000_000 });
+  const deadline = callDeadline();
+  const page = await fetchText(url, {
+    accept: 'text/html',
+    timeoutMs: CALL_BUDGET_MS,
+    maxBytes: 8_000_000,
+    deadline,
+  });
   const blob = jsonScripts(page.text).find((s) => s.url?.includes('/v8/finance/chart/'));
   let body = blob?.data;
   if (typeof body?.body === 'string') {

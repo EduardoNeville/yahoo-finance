@@ -6,7 +6,8 @@
   "description": "Free stand-in for the paid yahoo-finance API, served through Openoid.",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test/smoke.mjs"
+    "test": "node test/smoke.mjs",
+    "test:unit": "node test/unit.mjs"
   },
   "engines": {
     "node": ">=22.5"

@@ -10,9 +10,10 @@ reverse-engineering brief, and [`AGENTS.md`](AGENTS.md) for editing rules.
 ## Run it
 
 ```sh
-node server.mjs            # PORT env (default 8080), HOST env (default 0.0.0.0)
+node server.mjs            # PORT env (default 8080; PORT=0 picks a free port), HOST env (default 0.0.0.0)
 npm run test:unit          # offline (node test/unit.mjs), exits 0 and prints "unit ok"
-node test/smoke.mjs        # live, exits 0 and prints "255 ok"
+node test/contract.mjs     # offline HTTP contract test; exits 0
+node test/smoke.mjs        # live upstream; exits 0 and prints "N ok"
 ```
 
 ```sh
@@ -24,8 +25,9 @@ Success is `{ "ok": true, "endpoint": "...", "data": { … } }`; failure is
 `{ "ok": false, "error": { "code": "...", "message": "..." } }`. The server accepts
 raw repo ids (`yahoo-finance-free--get-quote`); the gateway accepts the canonical
 `yahoo_finance--get_quote` and normalises aliases. Status map: `invalid_input` /
-`invalid_request` 400, `not_found` / `unknown_endpoint` 404, `not_supported` 422,
-`rate_limited` 429, upstream/fetch codes 502.
+`invalid_request` 400, `not_found` / `unknown_endpoint` 404,
+`method_not_allowed` 405, `not_supported` 422, `rate_limited` 429,
+`internal_error` 500, upstream/fetch codes 502.
 
 ## Sources and policy
 

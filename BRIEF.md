@@ -27,9 +27,9 @@ Brief v1, 2026-12-15. Hosted service `yahoo-finance` (compose project `openoid-g
 | `yahoo_finance--search_tickers` | Search tickers | Search tickers and companies by name or keyword, returning symbol, name, exchange, quote type, industry and region. |
 
 ## Runtime contract
-- `PORT` env (container sets `8080`; server default `8080`), `HOST` env (container sets `0.0.0.0`; server default `0.0.0.0`)
+- `PORT` env (container sets `8080`; server default `8080`; `PORT=0` binds an ephemeral port and the startup log prints the actual bound port), `HOST` env (container sets `0.0.0.0`; server default `0.0.0.0`)
 - `GET /health` → `{"ok":true,"provider":"yahoo-finance-free","endpoints":6}`
-- `GET /openapi.json` → OpenAPI 3.1.0 document with `/health` and `/v1/run` (a `oneOf` request schema per endpoint) plus `x-endpoints` rows; no `components.schemas`
+- `GET /openapi.json` → OpenAPI 3.1.0 document with `/health` and `/v1/run` (a `oneOf` request schema per endpoint, documented status responses 200/400/404/405/422/429/500/502) plus `x-endpoints` rows; no `components.schemas`
 - `POST /v1/run` `{"endpoint":"<repo id>","input":{…}}` → `{"ok":true,"endpoint","data"}` or `{"ok":false,"error":{"code","message"}}`
 - HTTP status map: `400` `invalid_input` | `invalid_request`, `404` `unknown_endpoint` | `not_found`, `405` `method_not_allowed` (non-POST `/v1/run`), `422` `not_supported`, `429` `rate_limited`, `502` `fetch_failure` | `upstream_forbidden` | `upstream_error` | `upstream_invalid`, `500` `internal_error`
 - body limit 64 KiB (65,536 bytes); per-handler-call upstream budget 20 s (safely under the gateway's 25 s ceiling), shared across every hop/symbol and across closing-price `/history` + `/info`; endpoint timeouts are ≤ 20 s (default fetch 20 s; quote/profile/history/news configured 20 s); follows up to 5 redirects and throws when the limit is exceeded
@@ -56,9 +56,10 @@ None. Keyless; no env vars beyond `PORT`/`HOST`.
 
 ## Verification
 - `node test/unit.mjs` / `npm run test:unit` (offline, stubbed DNS/HTTP) → `unit ok`, exits 0
-- `node test/smoke.mjs` (live, 6 handler groups) → `255 ok`, exits 0
+- `node test/contract.mjs` (offline, no upstream calls) → `contract ok`, exits 0
+- `node test/smoke.mjs` (live, 6 handler groups) → `258 ok` on 2026-12-16, exits 0
 - contract check: `GET /health` reports `provider: "yahoo-finance-free"`, `endpoints: 6`; `GET /openapi.json` has `paths["/v1/run"].post` and 6 `x-endpoints` rows; `POST /v1/run` with `{"endpoint":"yahoo-finance-free--get-quote","input":{"symbols":"AAPL"}}` returns `ok: true` and numeric `data.quotes[0].price`
-- both must pass before the gateway registers the provider
+- all must pass before the gateway registers the provider
 
 ## Pointers
 - `UPSTREAM.md` — reverse-engineering brief for the paid listing (historical: origin probes, ODP input specs)

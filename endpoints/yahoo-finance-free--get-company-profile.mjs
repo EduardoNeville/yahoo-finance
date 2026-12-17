@@ -1,7 +1,7 @@
 // Company profile from the quoteSummary blob Yahoo embeds in /quote/<SYMBOL>/.
 // query1/query2.finance.yahoo.com is robots-disallowed and 429s without a crumb;
 // the quote page is allowed and carries the same modules. One request per call.
-import { ToolError, assertSymbol, fetchText, quoteSummary } from './_lib.mjs';
+import { ToolError, assertSymbol, fetchText, quoteSummary, callDeadline, CALL_BUDGET_MS } from './_lib.mjs';
 
 export const input = {
   type: 'object',
@@ -87,8 +87,13 @@ function assetProfile(profile) {
 export async function handler(input = {}) {
   const symbol = assertSymbol(input?.symbol);
 
-  // The quote page is ~1.2 MB and the origin can be slow: allow more than _lib's default.
-  const doc = await fetchText(quoteUrl(symbol), { accept: 'text/html,application/xhtml+xml', timeoutMs: 45_000 });
+  // The quote page is ~1.2 MB and the origin can be slow; the shared call budget caps it at 20 s.
+  const deadline = callDeadline();
+  const doc = await fetchText(quoteUrl(symbol), {
+    accept: 'text/html,application/xhtml+xml',
+    timeoutMs: CALL_BUDGET_MS,
+    deadline,
+  });
   const modules = quoteSummary(doc.text)?.modules;
   if (!modules) throw new ToolError('not_found', `no quote summary published for ${symbol}`);
 

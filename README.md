@@ -11,6 +11,7 @@ reverse-engineering brief, and [`AGENTS.md`](AGENTS.md) for editing rules.
 
 ```sh
 node server.mjs            # PORT env (default 8080; PORT=0 picks a free port), HOST env (default 0.0.0.0)
+npm run test:unit          # offline (node test/unit.mjs), exits 0 and prints "unit ok"
 node test/contract.mjs     # offline HTTP contract test; exits 0
 node test/smoke.mjs        # live upstream; exits 0 and prints "N ok"
 ```
@@ -40,8 +41,24 @@ raw repo ids (`yahoo-finance-free--get-quote`); the gateway accepts the canonica
 
 No `npm` dependencies; Node 22+ built-ins only (`endpoints/_lib.mjs` uses
 `node:http`/`node:https` because Yahoo's response headers exceed undici's 16 KiB
-limit). One request per handler call, a descriptive User-Agent, a 30 s in-process
-cache, no retries or proxies.
+limit). One request per handler call, a descriptive User-Agent, no retries or
+proxies.
+
+Every upstream hop goes through an IP-pinned SSRF guard: hostnames resolve once
+per hop (`node:dns/promises` `{ all: true }`), private/loopback/link-local/CGNAT/
+metadata/multicast/reserved targets (including IPv4-mapped IPv6 dotted and WHATWG
+hex forms) are rejected, non-http(s) URLs and embedded credentials are refused,
+and the socket connects to the validated IP while preserving the original Host
+header and TLS SNI. Redirects are re-validated and re-pinned per hop, capped at 5
+(the 6th throws). Each handler call shares one 20 s deadline under the gateway's
+25 s ceiling: request timeouts are capped to the remaining budget, quote batches
+stop when it is exhausted, and closing price shares it across `/history` and
+`/info`; per-endpoint timeouts are ≤ 20 s (quote/profile/history/news 20 s,
+default fetch 20 s).
+
+The in-process `fetchText` cache is a bounded LRU (32 entries / 24 MB total) with
+single-flight dedupe per `method URL`: 30 s default TTL (5 min for closing-price
+`/info`), expired entries deleted, and errors never cached.
 
 ## Missing compared with the paid version
 

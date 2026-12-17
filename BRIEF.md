@@ -32,8 +32,9 @@ Brief v1, 2026-12-15. Hosted service `yahoo-finance` (compose project `openoid-g
 - `GET /openapi.json` → OpenAPI 3.1.0 document with `/health` and `/v1/run` (a `oneOf` request schema per endpoint, documented status responses 200/400/404/405/422/429/500/502) plus `x-endpoints` rows; no `components.schemas`
 - `POST /v1/run` `{"endpoint":"<repo id>","input":{…}}` → `{"ok":true,"endpoint","data"}` or `{"ok":false,"error":{"code","message"}}`
 - HTTP status map: `400` `invalid_input` | `invalid_request`, `404` `unknown_endpoint` | `not_found`, `405` `method_not_allowed` (non-POST `/v1/run`), `422` `not_supported`, `429` `rate_limited`, `502` `fetch_failure` | `upstream_forbidden` | `upstream_error` | `upstream_invalid`, `500` `internal_error`
-- body limit 64 KiB (65,536 bytes); upstream timeout 20 s default (45 s quote/profile pages, 30 s history, 25 s news); follows up to 5 redirects
-- cache: in-process `fetchText` cache, 30 s default keyed by `method URL` (5 min for closing-price `/info`), unbounded `Map`
+- body limit 64 KiB (65,536 bytes); per-handler-call upstream budget 20 s (safely under the gateway's 25 s ceiling), shared across every hop/symbol and across closing-price `/history` + `/info`; endpoint timeouts are ≤ 20 s (default fetch 20 s; quote/profile/history/news configured 20 s); follows up to 5 redirects and throws when the limit is exceeded
+- upstream transport: IP-pinned SSRF guard — each hop resolves the hostname once via `node:dns/promises` `{all: true}`, rejects private/loopback/link-local/CGNAT/metadata/multicast/reserved addresses including IPv4-mapped IPv6 (dotted and WHATWG hex normalised forms), rejects non-http(s) URLs and embedded credentials, and connects to the validated IP through a custom lookup while preserving the original Host header and TLS SNI; every redirect hop is re-validated and re-pinned; blocked targets and too many redirects use `upstream_error`, DNS/connection/timeout use `fetch_failure` (no new error codes or statuses)
+- cache: bounded in-process `fetchText` LRU (32 entries / 24 MB total) with single-flight dedupe per `method URL`; 30 s default TTL (5 min for closing-price `/info`), expired entries deleted, errors never cached; response value shape unchanged
 - one upstream request per handler call, except batch quotes (one page per symbol, cap 10) and closing price (a second, 5-minute-cached `/info` call on trading days); no retries
 
 ## Upstream
@@ -54,8 +55,9 @@ None. Keyless; no env vars beyond `PORT`/`HOST`.
 - deploy: parent bumps this submodule and regenerates `registry/registry.json` via `scripts/build-registry.mjs`; CI builds the shared image and recreates the stack
 
 ## Verification
+- `node test/unit.mjs` / `npm run test:unit` (offline, stubbed DNS/HTTP) → `unit ok`, exits 0
 - `node test/contract.mjs` (offline, no upstream calls) → `contract ok`, exits 0
-- `node test/smoke.mjs` (live, 6 handler groups) → exits 0 and prints `N ok` (`258 ok` on 2026-12-16)
+- `node test/smoke.mjs` (live, 6 handler groups) → `258 ok` on 2026-12-16, exits 0
 - contract check: `GET /health` reports `provider: "yahoo-finance-free"`, `endpoints: 6`; `GET /openapi.json` has `paths["/v1/run"].post` and 6 `x-endpoints` rows; `POST /v1/run` with `{"endpoint":"yahoo-finance-free--get-quote","input":{"symbols":"AAPL"}}` returns `ok: true` and numeric `data.quotes[0].price`
 - all must pass before the gateway registers the provider
 

@@ -1,7 +1,7 @@
 // Closing price for one calendar date. Yahoo's chart API lives on
 // query1.finance.yahoo.com, which its robots.txt disallows, so the free stand-in
 // reads stockanalysis.com's public JSON instead (robots.txt allows /api/).
-import { ToolError, getJson, assertSymbol, assertDate } from './_lib.mjs';
+import { ToolError, getJson, assertSymbol, assertDate, callDeadline } from './_lib.mjs';
 
 const API = 'https://stockanalysis.com/api/symbol/s';
 
@@ -48,11 +48,12 @@ export const input = {
 export async function handler({ date, symbol } = {}) {
   const sym = assertSymbol(symbol);
   const day = assertDate(date);
+  const deadline = callDeadline();
   const path = `${API}/${encodeURIComponent(sym.toLowerCase())}`;
 
   let rows;
   try {
-    ({ data: rows } = await getJson(`${path}/history?range=10Y&period=Daily`));
+    ({ data: rows } = await getJson(`${path}/history?range=10Y&period=Daily`, { deadline }));
   } catch (err) {
     // 404 unknown page, 400 unknown symbol body.
     if (err instanceof ToolError && /upstream responded (400|404)/.test(err.message)) {
@@ -77,7 +78,7 @@ export async function handler({ date, symbol } = {}) {
   }
 
   // Only a real session needs listing metadata, so non-trading days cost one request.
-  const info = await getJson(`${path}/info`, { ttlMs: 300_000 }).catch(() => null);
+  const info = await getJson(`${path}/info`, { ttlMs: 300_000, deadline }).catch(() => null);
   const exchange = info?.data?.exchange ?? null;
 
   return {

@@ -4,19 +4,29 @@ import http from 'node:http';
 import { PROVIDER, ENDPOINTS, HANDLERS } from './handler.mjs';
 import { ToolError } from './endpoints/_lib.mjs';
 
-const PORT = Number(process.env.PORT) || 8080;
+function parsePort(value) {
+  if (value == null || value.trim() === '') return 8080;
+  const port = Number(value);
+  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 8080;
+}
+
+const PORT = parsePort(process.env.PORT);
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_BODY = 64 * 1024;
 
 const STATUS = {
   invalid_input: 400,
+  invalid_request: 400,
   not_found: 404,
+  unknown_endpoint: 404,
+  method_not_allowed: 405,
   not_supported: 422,
   rate_limited: 429,
   fetch_failure: 502,
   upstream_forbidden: 502,
   upstream_error: 502,
   upstream_invalid: 502,
+  internal_error: 500,
 };
 
 const errorSchema = {
@@ -56,7 +66,7 @@ const openapi = {
         responses: {
           200: {
             description: 'Service is up',
-            content: { 'application/json': { schema: { type: 'object', properties: { ok: { const: true }, provider: { type: 'string' }, endpoints: { type: 'integer' } } } } },
+            content: { 'application/json': { schema: { type: 'object', required: ['ok', 'provider', 'endpoints'], properties: { ok: { const: true }, provider: { type: 'string' }, endpoints: { type: 'integer' } } } } },
           },
         },
       },
@@ -83,6 +93,10 @@ const openapi = {
           200: { description: 'Handler result', content: { 'application/json': { schema: successSchema } } },
           400: { description: 'Invalid input or body', content: { 'application/json': { schema: errorSchema } } },
           404: { description: 'Unknown endpoint or no data', content: { 'application/json': { schema: errorSchema } } },
+          405: { description: 'Method not allowed', content: { 'application/json': { schema: errorSchema } } },
+          422: { description: 'Not supported', content: { 'application/json': { schema: errorSchema } } },
+          429: { description: 'Upstream rate limited', content: { 'application/json': { schema: errorSchema } } },
+          500: { description: 'Internal error', content: { 'application/json': { schema: errorSchema } } },
           502: { description: 'Upstream failure', content: { 'application/json': { schema: errorSchema } } },
         },
       },
@@ -160,12 +174,12 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { ok: false, error: { code: 'not_found', message: 'no such path' } });
   } catch (err) {
     const code = err instanceof ToolError ? err.code : 'internal_error';
-    const status = STATUS[code] ?? (code === 'unknown_endpoint' ? 404 : code === 'invalid_request' ? 400 : 500);
+    const status = STATUS[code] ?? 500;
     if (status === 500) console.error(err);
     return send(res, status, { ok: false, error: { code, message: err.message } });
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`yahoo-finance-free listening on http://${HOST}:${PORT} (${ENDPOINTS.length} endpoints)`);
+  console.log(`yahoo-finance-free listening on http://${HOST}:${server.address().port} (${ENDPOINTS.length} endpoints)`);
 });
